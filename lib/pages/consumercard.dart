@@ -282,7 +282,7 @@ class _ConsumercardState extends State<Consumercard> {
       return false;
     }
 
-    final amount = ((flatBill + card.cardArrears) * 100).round();
+    final amount = ((flatBill) * 100).round();
     final pca =
         _ftaxActivate ? (flatBill * (card.prefsFtax / 100) * 100).round() : 0;
 

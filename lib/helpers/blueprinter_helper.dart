@@ -314,7 +314,7 @@ class BluePrinterHelper extends ChangeNotifier {
       connectionStatus = 'Print failed - Attempting to reconnect...';
       notifyListeners();
       await _attemptReconnection();
-      throw Exception('Printer disconnected or error during print: $e');
+      throw Exception('Printer disconnected or error during print: $e'); 
     }
   }
 

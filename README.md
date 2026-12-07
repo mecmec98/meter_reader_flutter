@@ -112,7 +112,8 @@ You can import one via:
 - **Manual transfer** — file picker
 - **Wireless transfer** — HTTP to a companion server
 
-The database schema is compatible with the legacy LWUA BCWIN/MRDBA system.
+With the addition of WTAX and FTAX:
+The database schema is not compatible with the legacy LWUA BCWIN/MRDBA system anymore.
 
 ---
 
