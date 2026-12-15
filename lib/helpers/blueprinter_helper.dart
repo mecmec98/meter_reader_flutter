@@ -877,9 +877,6 @@ class BluePrinterHelper extends ChangeNotifier {
     String billdate,
     String lastReading,
     String cardRefNo,
-    String messageText1,
-    String messageText2,
-    String messageText3,
   ) async {
     if (selectedDevice == null) {
       connectionStatus = 'No device selected';
