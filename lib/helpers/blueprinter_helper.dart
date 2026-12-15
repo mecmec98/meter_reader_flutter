@@ -314,7 +314,7 @@ class BluePrinterHelper extends ChangeNotifier {
       connectionStatus = 'Print failed - Attempting to reconnect...';
       notifyListeners();
       await _attemptReconnection();
-      throw Exception('Printer disconnected or error during print: $e'); 
+      throw Exception('Printer disconnected or error during print: $e');
     }
   }
 
@@ -907,14 +907,12 @@ class BluePrinterHelper extends ChangeNotifier {
           print('Error parsing date: $e');
         }
       }
-      bool fordisconnect = false;
+
       String arrearsOrAdvance = '';
       if (balance <= 0) {
         arrearsOrAdvance = 'ADVANCE';
-        fordisconnect = false;
       } else {
         arrearsOrAdvance = 'ARREARS';
-        fordisconnect = true;
       }
 
       // Trim the last 5 characters from lastReading (with safety check)

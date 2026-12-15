@@ -50,6 +50,8 @@ class _ConsumercardState extends State<Consumercard> {
 
   bool _billUpdated = false;
   bool _isSaving = false;
+  bool _isCalculatingBill = false;
+  int _billCalculationRequestId = 0;
   bool _ftaxActivate = false;
   bool _penaltyActivate = false;
   bool _noteActivate = false;
@@ -166,6 +168,8 @@ class _ConsumercardState extends State<Consumercard> {
 
   // Handles the Print Button click event.
   Future<void> handlePrintButton() async {
+    if (_isSaving || !_ensureBillReady()) return;
+
     // Check for negative usage first
     bool shouldContinue = await _checkNegativeUsage();
     if (!shouldContinue || !mounted) return;
@@ -173,30 +177,24 @@ class _ConsumercardState extends State<Consumercard> {
     final bluetoothHelper = context.read<BluePrinterHelper>();
     if (bluetoothHelper.connected == true &&
         await bluetoothHelper.bluetooth.isConnected == true) {
-      if (_calculatedBill == null) {
+      const billStatePrinted = 2;
+      final saved = await updateMasterRecord(billStatePrinted, 0);
+      if (!saved || !mounted) return;
+      try {
+        if (_currentCard != null) {
+          await _printReceipt(_currentCard!);
+        }
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No Current Reading yet.')),
+          const SnackBar(content: Text('Bill Printing')),
         );
-      } else {
-        int billStatePrinted = 2;
-        await updateMasterRecord(billStatePrinted, 0);
-        try {
-          if (_currentCard != null) {
-            await _printReceipt(_currentCard!);
-          }
-          if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Bill Printing')),
-          );
-          Navigator.pop(context, true);
-        } catch (e) {
-          bluetoothHelper.connected = false;
-          if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Printer disconnected during print!')),
-          );
-        }
+        Navigator.pop(context, true);
+      } catch (e) {
+        bluetoothHelper.connected = false;
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Printer disconnected during print!')),
+        );
       }
     } else {
       if (!mounted) return;
@@ -208,6 +206,8 @@ class _ConsumercardState extends State<Consumercard> {
 
 //Handles the Save Button click event.
   Future<void> handleSaveButton() async {
+    if (_isSaving) return;
+
     if (_rateType == 1) {
       final saved = await updateFlatRecord(1);
       if (!saved || !mounted) return;
@@ -223,15 +223,31 @@ class _ConsumercardState extends State<Consumercard> {
       );
       return;
     }
+    if (!_ensureBillReady()) return;
 
     // Check for negative usage first
     bool shouldContinue = await _checkNegativeUsage();
     if (!shouldContinue || !mounted) return;
 
-    int billStateSaved = 1;
-    await updateMasterRecord(billStateSaved, 0);
-    if (!mounted) return;
+    const billStateSaved = 1;
+    final saved = await updateMasterRecord(billStateSaved, 0);
+    if (!saved || !mounted) return;
     Navigator.pop(context, true);
+  }
+
+  bool _ensureBillReady() {
+    final message = _isCalculatingBill
+        ? 'Bill calculation is still in progress. Please wait.'
+        : _calculatedBill == null
+            ? 'No current bill calculation. Enter a reading first.'
+            : null;
+    if (message == null) return true;
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(message)),
+      );
+    }
+    return false;
   }
 
   Future<void> handlePrintFlat() async {
@@ -311,8 +327,8 @@ class _ConsumercardState extends State<Consumercard> {
     }
   }
 
-  Future<void> updateMasterRecord(int billStatind, int ratetype) async {
-    //setState(() => _isSaving = true);
+  Future<bool> updateMasterRecord(int billStatind, int ratetype) async {
+    if (_isSaving) return false;
     // Ensure _newReading is set to card.cardCurrreading if null or 0
     if (ratetype == 0) {
       if (_newReading == null) {
@@ -320,11 +336,16 @@ class _ConsumercardState extends State<Consumercard> {
           _newReading = _currentCard!.cardCurrreading;
         }
       }
+      if (!_ensureBillReady()) return false;
       if (_cardId != null &&
           _calculatedBill != null &&
           _usage != null &&
           _newReading != null &&
-          _calculatedSCDisc != null) {
+          _calculatedSCDisc != null &&
+          _ftax != null &&
+          _wtaxValue != null &&
+          _currentReadingDate != null &&
+          (_wtax == 0 || _wtax == 1)) {
         // Convert calculated bill to cents and then to int.
 
         double dbBill = _calculatedBill! * 100;
@@ -340,9 +361,8 @@ class _ConsumercardState extends State<Consumercard> {
         int isPosted = 1;
         int billStatus =
             billStatind; //indicator just 1 if only saved, 2 if saved and printed
-        int? isNewReading = _newReading;
-        String dateUpdated =
-            _currentReadingDate!; // Use the current date from the state
+        final isNewReading = _newReading!;
+        final dateUpdated = _currentReadingDate!;
         Map<String, dynamic> updatedData = {};
         if (_wtax == 0) {
           updatedData = {
@@ -356,8 +376,8 @@ class _ConsumercardState extends State<Consumercard> {
             'PEN': penalty,
             'PCA': pca,
           };
-        }else if(_wtax == 1){
-           updatedData = {
+        } else if (_wtax == 1) {
+          updatedData = {
             'AMOUNT': calculateBillInt,
             'USAGE': usageInt,
             'POSTED': isPosted,
@@ -370,44 +390,45 @@ class _ConsumercardState extends State<Consumercard> {
             'PCA': pca,
           };
         }
+        if (updatedData.isEmpty) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Bill data is not ready.')),
+          );
+          return false;
+        }
+        setState(() => _isSaving = true);
         try {
           int count =
               await DatabaseHelper().updateMasterData(_cardId!, updatedData);
-          if (!mounted) {
-            //setState(() => _isSaving = false);
-            return;
-          }
+          if (!mounted) return false;
           if (count > 0) {
-            // Optionally fetch the updated record for debugging.
-            //Map<String, dynamic>? updatedRecord =
-            //  await DatabaseHelper().getMasterByID(_cardId!);
-            //print("Updated record data: $updatedRecord");
-
-            if (!mounted) {
-              setState(() => _isSaving = false);
-              return;
-            }
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(content: Text('Record updated successfully!')),
             );
-            // setState(() {
-            //   _cardFuture = getConsumercardByID(_cardId!);
-            // });
-            _currentCard = await getConsumercardByID(_cardId!);
-            //Navigator.pushNamed(context, '/postmeterreading');
+            return true;
           } else {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(content: Text('Update failed.')),
             );
+            return false;
           }
         } catch (e) {
-          if (!mounted) {
-            return;
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Error saving the record: $e')),
+            );
           }
+          return false;
+        } finally {
+          if (mounted) setState(() => _isSaving = false);
+        }
+      } else {
+        if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error saving the record: $e')),
+            const SnackBar(content: Text('Bill data is not ready.')),
           );
         }
+        return false;
       }
     } else if (ratetype == 1 && _cardId != null) {
       try {
@@ -415,21 +436,24 @@ class _ConsumercardState extends State<Consumercard> {
           'POSTED': 1,
           'BILL_STAT': billStatind,
         });
-        if (!mounted) return;
+        if (!mounted) return false;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
                 count > 0 ? 'Record updated successfully!' : 'Update failed.'),
           ),
         );
+        return count > 0;
       } catch (e) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error saving the record: $e')),
-        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Error saving the record: $e')),
+          );
+        }
+        return false;
       }
     }
-    setState(() => _isSaving = false);
+    return false;
   }
 
   Future<void> _printReceipt(ConsumercardModel card) async {
@@ -531,13 +555,8 @@ class _ConsumercardState extends State<Consumercard> {
 
     String waterbillString = (_flatbill ?? 0.0).toStringAsFixed(2);
     final flatBill = _flatbill ?? 0.0;
-    final ftaxValue = _ftaxActivate
-        ? flatBill * (card.prefsFtax / 100)
-        : 0.0;
+    final ftaxValue = _ftaxActivate ? flatBill * (card.prefsFtax / 100) : 0.0;
     double flatTotaldue = flatBill + card.cardArrears + ftaxValue;
-    String messageText1 = '';
-    String messageText2 = '';
-    String messageText3 = '';
 
     await bluetoothHelper.printReceiptFlat(
         _currentReadingDate.toString(),
@@ -553,9 +572,7 @@ class _ConsumercardState extends State<Consumercard> {
         card.prefsBilldate,
         card.cardprevReadingDate,
         card.cardRefNo,
-        messageText1,
-        messageText2,
-        messageText3);
+        );
   }
 
   String getCurrentReadingDate(ConsumercardModel card) {
@@ -575,7 +592,21 @@ class _ConsumercardState extends State<Consumercard> {
   }
 
   /// Calls the billing helper and updates the _calculatedBill state.
-  void _updateBill(ConsumercardModel card, double usage) async {
+  Future<void> _updateBill(ConsumercardModel card, double usage) async {
+    final requestId = ++_billCalculationRequestId;
+    final readingUsage = usage;
+    setState(() {
+      _isCalculatingBill = true;
+      _calculatedBill = null;
+      _beforeDatecalculation = null;
+      _afterDatecalculation = null;
+      _totalPayableForWtax = null;
+      _calculatedSCDisc = null;
+      _ftax = null;
+      _penaltyValue = null;
+      _wtaxValue = null;
+    });
+
     try {
       // check if I have previous usage
       if (card.cardPreviousUsage >= 0) {
@@ -585,8 +616,9 @@ class _ConsumercardState extends State<Consumercard> {
       // card.cardCodeRaw is used as the CSSSZ code.
       double bill = await CalculatebillHelper.calculateBill(
           card.cardCodeRaw, usage.toInt());
+      if (!mounted || requestId != _billCalculationRequestId) return;
       double scDisc;
-      if (card.cardwithSeniorDisc == 1 && _usage! < 31) {
+      if (card.cardwithSeniorDisc == 1 && readingUsage < 31) {
         scDisc = bill * 0.05;
       } else {
         scDisc = 0.00;
@@ -627,11 +659,13 @@ class _ConsumercardState extends State<Consumercard> {
             card.cardOthers +
             card.cardWmf;
       } else if (card.cardWtaxExempt == 1) {
-        totalPayableForWtax = (bill) + fTaxValue +
+        totalPayableForWtax = (bill) +
+            fTaxValue +
             card.cardArrears +
             card.cardOthers +
             card.cardWmf;
-        totalBeforeDue = ((bill) - wTaxValue) + fTaxValue +
+        totalBeforeDue = ((bill) - wTaxValue) +
+            fTaxValue +
             card.cardArrears +
             card.cardOthers +
             card.cardWmf;
@@ -643,6 +677,7 @@ class _ConsumercardState extends State<Consumercard> {
       }
 
       setState(() {
+        _isCalculatingBill = false;
         _calculatedBill = bill;
         _beforeDatecalculation = totalBeforeDue;
         _afterDatecalculation = totalAfterDue;
@@ -654,7 +689,9 @@ class _ConsumercardState extends State<Consumercard> {
       });
     } catch (e) {
       print("Error calculating bill: $e");
+      if (!mounted || requestId != _billCalculationRequestId) return;
       setState(() {
+        _isCalculatingBill = false;
         _calculatedBill = null;
         _beforeDatecalculation = null;
         _afterDatecalculation = null;
@@ -726,8 +763,14 @@ class _ConsumercardState extends State<Consumercard> {
                         onChanged: (value) {
                           double? newReading = double.tryParse(value);
                           if (newReading == null) {
+                            _billCalculationRequestId++;
                             setState(() {
+                              _isCalculatingBill = false;
                               _usage = null;
+                              _calculatedSCDisc = null;
+                              _ftax = null;
+                              _penaltyValue = null;
+                              _wtaxValue = null;
                               _calculatedBill = null;
                               _beforeDatecalculation = null;
                               _afterDatecalculation = null;

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:meter_reader_flutter/helpers/database_helper.dart';
 import 'package:meter_reader_flutter/helpers/notes_helper.dart';
 import 'package:meter_reader_flutter/models/consumer_note_model.dart';
 
