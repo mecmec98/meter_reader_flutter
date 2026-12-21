@@ -1,9 +1,16 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:meter_reader_flutter/helpers/appsettings_helper.dart';
+import 'package:meter_reader_flutter/helpers/blueprinter_helper.dart';
 import 'package:meter_reader_flutter/models/features_model.dart';
 import 'package:meter_reader_flutter/models/databaselog_model.dart';
 import 'package:meter_reader_flutter/models/serversettings_model.dart';
+import 'package:provider/provider.dart';
 
 class AppSettingsPage extends StatefulWidget {
   const AppSettingsPage({super.key});
@@ -30,6 +37,9 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
   bool? _pingSuccess;
   String _pingMessage = '';
   bool _savingReceiptMessages = false;
+  bool _importingReceiptMessages = false;
+  bool _exportingReceiptMessages = false;
+  bool _printingReceiptMessages = false;
 
   @override
   void initState() {
@@ -92,6 +102,108 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
       );
     } finally {
       if (mounted) setState(() => _savingReceiptMessages = false);
+    }
+  }
+
+  Future<void> _importReceiptMessages() async {
+    setState(() => _importingReceiptMessages = true);
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+        allowMultiple: false,
+      );
+      if (result == null || result.files.single.path == null) return;
+
+      final decoded = jsonDecode(
+        await File(result.files.single.path!).readAsString(),
+      );
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException(
+            'Expected a JSON object of receipt messages');
+      }
+
+      final messages = <String>[];
+      for (var index = 1; index <= _receiptMessageControllers.length; index++) {
+        final value = decoded['message$index'];
+        if (value is! String) {
+          throw FormatException('message$index must be a string');
+        }
+        messages.add(value);
+      }
+
+      await _settingsHelper.saveReceiptMessages(messages);
+      if (!mounted) return;
+      setState(() {
+        for (var index = 0; index < messages.length; index++) {
+          _receiptMessageControllers[index].text = messages[index];
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Receipt messages imported')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not import receipt messages: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _importingReceiptMessages = false);
+    }
+  }
+
+  Future<void> _exportReceiptMessages() async {
+    setState(() => _exportingReceiptMessages = true);
+    try {
+      final messages = <String, String>{
+        for (var index = 0; index < _receiptMessageControllers.length; index++)
+          'message${index + 1}': _receiptMessageControllers[index].text,
+      };
+      final bytes = Uint8List.fromList(
+        utf8.encode(const JsonEncoder.withIndent('  ').convert(messages)),
+      );
+      final path = await FilePicker.platform.saveFile(
+        dialogTitle: 'Export receipt messages',
+        fileName: 'receipt_messages.json',
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+        bytes: bytes,
+      );
+      if (path == null) return;
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Receipt messages exported to $path')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not export receipt messages: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _exportingReceiptMessages = false);
+    }
+  }
+
+  Future<void> _testPrintReceiptMessages() async {
+    setState(() => _printingReceiptMessages = true);
+    try {
+      await context.read<BluePrinterHelper>().printReceiptNotice(
+            _receiptMessageControllers[0].text,
+            _receiptMessageControllers[1].text,
+            _receiptMessageControllers[2].text,
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Test receipt printed')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not print receipt messages: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _printingReceiptMessages = false);
     }
   }
 
@@ -446,10 +558,84 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
                           const SizedBox(height: 12),
                       ],
                       const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _savingReceiptMessages ||
+                                      _importingReceiptMessages ||
+                                      _exportingReceiptMessages ||
+                                      _printingReceiptMessages
+                                  ? null
+                                  : _importReceiptMessages,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.blue,
+                                side: BorderSide(
+                                  color: Colors.blue.withValues(alpha: 0.5),
+                                ),
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              icon: _importingReceiptMessages
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.blue,
+                                      ),
+                                    )
+                                  : const Icon(Icons.upload_outlined, size: 18),
+                              label: const Text('Import JSON'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _savingReceiptMessages ||
+                                      _importingReceiptMessages ||
+                                      _exportingReceiptMessages ||
+                                      _printingReceiptMessages
+                                  ? null
+                                  : _exportReceiptMessages,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.blue,
+                                side: BorderSide(
+                                  color: Colors.blue.withValues(alpha: 0.5),
+                                ),
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              icon: _exportingReceiptMessages
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.blue,
+                                      ),
+                                    )
+                                  : const Icon(Icons.download_outlined,
+                                      size: 18),
+                              label: const Text('Export JSON'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
                       SizedBox(
                         width: double.infinity,
                         child: ElevatedButton.icon(
-                          onPressed: _savingReceiptMessages
+                          onPressed: _savingReceiptMessages ||
+                                  _importingReceiptMessages ||
+                                  _exportingReceiptMessages ||
+                                  _printingReceiptMessages
                               ? null
                               : _saveReceiptMessages,
                           style: ElevatedButton.styleFrom(
@@ -479,6 +665,43 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
                               fontSize: 13,
                               fontWeight: FontWeight.w600,
                             ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: _savingReceiptMessages ||
+                                  _importingReceiptMessages ||
+                                  _exportingReceiptMessages ||
+                                  _printingReceiptMessages
+                              ? null
+                              : _testPrintReceiptMessages,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.blue,
+                            side: BorderSide(
+                              color: Colors.blue.withValues(alpha: 0.5),
+                            ),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                          icon: _printingReceiptMessages
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.blue,
+                                  ),
+                                )
+                              : const Icon(Icons.print_outlined, size: 18),
+                          label: Text(
+                            _printingReceiptMessages
+                                ? 'Printing...'
+                                : 'Test Print',
                           ),
                         ),
                       ),

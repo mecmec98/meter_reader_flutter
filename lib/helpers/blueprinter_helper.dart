@@ -318,6 +318,97 @@ class BluePrinterHelper extends ChangeNotifier {
     }
   }
 
+  List<int> _receiptNoticeBytes(
+    Generator generator,
+    String messageText1,
+    String messageText2,
+    String messageText3,
+  ) {
+    final receiptMessage1 = messageText1.trim().isEmpty
+        ? 'Failure to pay your bill 3 days after the due-date, your service connection will be disconnected immediately without further     notice.'
+        : messageText1;
+    final receiptMessage2 = messageText2.trim().isEmpty
+        ? 'Accounts with existing arrears  will be disconnected immediately without further notice.'
+        : messageText2;
+    final receiptMessage3 = messageText3.trim().isEmpty
+        ? 'We are now implenting a 2% FTAX adopted from DapCWD Board Resolution No. 03, s. 2026'
+        : messageText3;
+
+    return [
+      ...generator.text(
+        'N O T I C E',
+        styles: PosStyles(align: PosAlign.center, bold: true),
+      ),
+      ...generator.text(
+        receiptMessage1,
+        styles: PosStyles(align: PosAlign.center),
+      ),
+      ...generator.text(
+        receiptMessage2,
+        styles: PosStyles(align: PosAlign.center),
+      ),
+      ...generator.text(
+        receiptMessage3,
+        styles: PosStyles(align: PosAlign.center),
+      ),
+      ...generator.text('-', styles: PosStyles(align: PosAlign.center)),
+      ...generator.text(
+        'This Document is not valid for  claim of input tax',
+        styles: PosStyles(align: PosAlign.center),
+      ),
+      ...generator.text(
+        '(RR7-2024 Section 6(B.15))',
+        styles: PosStyles(align: PosAlign.center),
+      ),
+      ...generator.text(
+        '   Thank you for your prompt       payment.',
+        styles: PosStyles(align: PosAlign.center),
+      ),
+    ];
+  }
+
+  Future<void> printReceiptNotice(
+    String messageText1,
+    String messageText2,
+    String messageText3,
+  ) async {
+    if (selectedDevice == null) {
+      connectionStatus = 'No device selected';
+      notifyListeners();
+      throw Exception('No printer device selected');
+    }
+
+    final actuallyConnected = await bluetooth.isConnected ?? false;
+    if (!actuallyConnected && connected) {
+      connected = false;
+      connectionStatus = 'Disconnected - Attempting to reconnect...';
+      notifyListeners();
+      await _attemptReconnection();
+    }
+
+    try {
+      final profile = await CapabilityProfile.load();
+      final generator = Generator(PaperSize.mm58, profile);
+      final bytes = <int>[
+        ...generator.feed(2),
+        ..._receiptNoticeBytes(
+          generator,
+          messageText1,
+          messageText2,
+          messageText3,
+        ),
+        ...generator.cut(),
+      ];
+      await bluetooth.writeBytes(Uint8List.fromList(bytes));
+    } catch (e) {
+      connected = false;
+      connectionStatus = 'Print failed - Attempting to reconnect...';
+      notifyListeners();
+      await _attemptReconnection();
+      throw Exception('Printer disconnected or error during print: $e');
+    }
+  }
+
   Future<void> printReceipt(
       String datePrinted, //
       String dateDue, //
@@ -374,15 +465,6 @@ class BluePrinterHelper extends ChangeNotifier {
     try {
       String wtaxPrint = formatter.format(wTaxValue);
       String formonth = billdate;
-      final receiptMessage1 = messageText1.trim().isEmpty
-          ? 'Failure to pay your bill 3 days after the due-date, your service connection will be disconnected immediately without further     notice.'
-          : messageText1;
-      final receiptMessage2 = messageText2.trim().isEmpty
-          ? 'Accounts with existing arrears  will be disconnected immediately without further notice.'
-          : messageText2;
-      final receiptMessage3 = messageText3.trim().isEmpty
-          ? 'We are now implenting a 2% FTAX adopted from DapCWD Board Resolution No. 03, s. 2026'
-          : messageText3;
 
 // Convert date from "01/07/2025" format to "July 2025"
       if (formonth.isNotEmpty && formonth.contains('/')) {
@@ -832,23 +914,12 @@ class BluePrinterHelper extends ChangeNotifier {
       bytes += generator.reset();
       bytes += generator.hr();
       //messages
-      bytes += generator.text('N O T I C E',
-          styles: PosStyles(align: PosAlign.center, bold: true));
-      bytes += generator.text(receiptMessage1,
-          styles: PosStyles(align: PosAlign.center));
-      bytes += generator.text(receiptMessage2,
-          styles: PosStyles(align: PosAlign.center));
-      bytes += generator.text(receiptMessage3,
-          styles: PosStyles(align: PosAlign.center));
-
-      bytes += generator.text('-', styles: PosStyles(align: PosAlign.center));
-      bytes += generator.text(
-          'This Document is not valid for  claim of input tax',
-          styles: PosStyles(align: PosAlign.center));
-      bytes += generator.text('(RR7-2024 Section 6(B.15))',
-          styles: PosStyles(align: PosAlign.center));
-      bytes += generator.text('   Thank you for your prompt       payment.',
-          styles: PosStyles(align: PosAlign.center));
+      bytes += _receiptNoticeBytes(
+        generator,
+        messageText1,
+        messageText2,
+        messageText3,
+      );
       bytes += generator.cut();
 
       Uint8List byteList = Uint8List.fromList(bytes);
