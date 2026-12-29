@@ -109,11 +109,13 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
     setState(() => _importingReceiptMessages = true);
     try {
       final result = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['json'],
+        type: FileType.any,
         allowMultiple: false,
       );
       if (result == null || result.files.single.path == null) return;
+      if (!result.files.single.name.toLowerCase().endsWith('.json')) {
+        throw const FormatException('Please select a .json file');
+      }
 
       final decoded = jsonDecode(
         await File(result.files.single.path!).readAsString(),
@@ -279,6 +281,30 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
           'App Settings',
           style: TextStyle(fontWeight: FontWeight.w500),
         ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: Center(
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.16),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: Colors.white.withOpacity(0.5)),
+                ),
+                child: const Text(
+                  'Version 2.10',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
         backgroundColor: Colors.blue,
         foregroundColor: Colors.white,
         elevation: 0,
